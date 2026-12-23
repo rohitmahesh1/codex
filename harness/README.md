@@ -24,3 +24,22 @@ current upstream supports `thread/revert` for paginated threads instead.
 Editing changes conversation history, not files changed by earlier tool calls.
 The generic extension toast alone does not establish whether a failure occurs in
 the frontend, transport, or backend.
+
+## Active-turn editing fix
+
+The reviewed extension rejects editing while a turn is running even when it is
+using `thread/revert`, which already interrupts and drains that turn. The small
+patch below allows that request only on the paginated/revert path. Legacy
+rollback retains its existing guard.
+
+```sh
+node harness/bin/patch-extension.mjs check /path/to/openai.chatgpt-extension
+node harness/bin/patch-extension.mjs apply /path/to/openai.chatgpt-extension
+# Reload the editor window after applying. To undo:
+node harness/bin/patch-extension.mjs restore /path/to/openai.chatgpt-extension
+```
+
+This optional local patch verifies the exact extension version and bundle hash,
+keeps a verified backup, and refuses unfamiliar builds. Extension updates can
+replace it; they need a new compatibility review. It does not fix every possible
+cause of the generic editing toast. No extension bundle is redistributed here.
