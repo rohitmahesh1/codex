@@ -4,6 +4,9 @@ Fork-specific integration code and compatibility checks live here so upstream
 engine changes remain easy to review. `main` tracks upstream; `harness` is the
 integration branch. Feature PRs target `harness`.
 
+See [architecture and limitations](docs/architecture.md) for the routing boundary,
+provider protocol choices, history portability and credential handling.
+
 ## Compatibility checks
 
 Node.js 22 or newer is required. No npm dependencies are needed.
