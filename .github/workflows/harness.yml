@@ -1,0 +1,37 @@
+name: Harness
+
+on:
+  pull_request:
+    branches: [harness]
+    paths: ['harness/**', '.github/workflows/harness.yml']
+  push:
+    branches: [harness]
+    paths: ['harness/**', '.github/workflows/harness.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        codex: ['0.174.0-alpha.17', '0.177.1']
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f
+        with:
+          node-version: '24'
+      - name: Test adapters and compatibility helpers
+        run: node --test harness/test/*.test.mjs
+      - name: Install pinned Codex test binary
+        env:
+          CODEX_TEST_VERSION: ${{ matrix.codex }}
+        run: npm install --prefix "$RUNNER_TEMP/harness-codex" --no-audit --no-fund "@openai/codex@$CODEX_TEST_VERSION"
+      - name: Test real backend editing, tools, history and cross-provider agents
+        run: HARNESS_TEST_CODEX="$RUNNER_TEMP/harness-codex/node_modules/.bin/codex" node --test harness/compat/*.test.mjs

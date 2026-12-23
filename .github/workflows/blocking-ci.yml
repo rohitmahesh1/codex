@@ -3,7 +3,9 @@ name: blocking-ci
 # This is the single entrypoint for checks that block a PR merge. It also runs
 # after pushes to main so the same check family stays grouped in the Actions UI.
 on:
-  pull_request: {}
+  pull_request:
+    # Fork integration PRs use harness.yml; this suite requires OpenAI runners.
+    branches: [main]
   push:
     branches: [main]
 
