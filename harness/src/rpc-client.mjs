@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-/** A bounded stdio client for exercising a real Codex binary in a temporary home. */
+/** A bounded stdio client for local diagnostics and compatibility tests. */
 export class RpcClient {
   pending = new Map();
   events = [];
@@ -68,8 +68,10 @@ export class RpcClient {
     if (this.child.exitCode !== null || this.child.signalCode !== null) return;
     const exited = new Promise(resolve => this.child.once('exit', resolve));
     this.child.stdin.end();
-    const timer = setTimeout(() => this.child.kill('SIGKILL'), 2000);
+    const terminate = setTimeout(() => this.child.kill('SIGTERM'), 2000);
+    const timer = setTimeout(() => this.child.kill('SIGKILL'), 5000);
     await exited;
+    clearTimeout(terminate);
     clearTimeout(timer);
   }
 }

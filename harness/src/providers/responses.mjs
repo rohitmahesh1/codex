@@ -11,8 +11,8 @@ export function responsesDestination(route, incoming) {
     url: `${route.provider.baseUrl.replace(/\/$/, '')}/responses`,
     headers: { authorization: `Bearer ${route.apiKey}`, 'content-type': 'application/json' },
   };
-  if (!incoming.authorization) throw Object.assign(new Error('OpenAI authentication is unavailable. Run codex login, or configure OPENAI_API_KEY.'), { status: 401 });
-  const headers = { 'content-type': 'application/json' };
+  if (!incoming.authorization) throw Object.assign(new Error('OpenAI authentication is unavailable. Run codex login with ChatGPT or an API key.'), { status: 401 });
+  const headers = { 'content-type': 'application/json', accept: 'text/event-stream' };
   for (const name of openaiHeaders) if (typeof incoming[name] === 'string') headers[name] = incoming[name];
   return { url: incoming['chatgpt-account-id']
     ? 'https://chatgpt.com/backend-api/codex/responses' : 'https://api.openai.com/v1/responses', headers };
@@ -48,10 +48,15 @@ export async function streamResponses({ request, route, incomingHeaders, respons
     await upstream.body?.cancel();
     throw Object.assign(new Error(`${route.providerId} returned HTTP ${upstream.status}. Check authentication, model access and provider limits.`), { status: upstream.status });
   }
-  if (!upstream.headers.get('content-type')?.includes('text/event-stream')) {
-    await upstream.body?.cancel(); throw new Error(`${route.providerId} did not return an SSE stream.`);
+  if (upstream.headers.has('content-type') && !upstream.headers.get('content-type').includes('text/event-stream')) {
+    const type = upstream.headers.get('content-type') ?? 'missing Content-Type';
+    await upstream.body?.cancel(); throw new Error(`${route.providerId} did not return an SSE stream (HTTP ${upstream.status}, ${type}).`);
   }
-  response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+  const headers = { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' };
+  if (route.provider.kind === 'openai') for (const [name, value] of upstream.headers) {
+    if (name.startsWith('x-codex-') || name.startsWith('x-ratelimit-') || name === 'x-request-id') headers[name] = value;
+  }
+  response.writeHead(200, headers);
   let completed;
   let terminal;
   for await (const data of readSse(upstream.body)) {
@@ -69,10 +74,10 @@ export async function streamResponses({ request, route, incomingHeaders, respons
         await state.set(`item:${item.id}`, { provider: route.providerId, model: route.model });
       }
     }
-    if (event !== terminal) writeSse(response, event);
+    if (event !== terminal) await writeSse(response, event);
   }
   if (!completed) throw new Error(`${route.providerId} stream ended without a terminal response.`);
-  writeSse(response, terminal);
+  await writeSse(response, terminal);
   response.end();
   return completed;
 }

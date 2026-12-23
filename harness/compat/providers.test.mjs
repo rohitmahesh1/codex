@@ -3,7 +3,7 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { RpcClient } from './rpc-client.mjs';
+import { RpcClient } from '../src/rpc-client.mjs';
 import { validateConfig } from '../src/config.mjs';
 import { buildCatalog } from '../src/catalog.mjs';
 import { startRouter } from '../src/router.mjs';

@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { RpcClient } from './rpc-client.mjs';
+import { RpcClient } from '../src/rpc-client.mjs';
 
 const binary = process.env.HARNESS_TEST_CODEX;
 

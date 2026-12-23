@@ -15,7 +15,9 @@ CLI ---------------------------------- Codex runtime -- local router -- DeepSeek
 OpenAI model IDs remain unchanged. Other providers use `provider/model` IDs.
 The same catalog drives the dropdown, CLI selector and permitted child models.
 Codex sees one configured runtime provider; the router records the actual
-provider per inference request. A child changes its model selection, so Codex's
+provider per inference request. The launcher retains the `openai` storage identity
+because Codex forbids changing a thread's provider during resume. This keeps
+existing OpenAI chats resumable without rewriting their history. A child changes its model selection, so Codex's
 existing permission and role restrictions remain intact. Full-history forks
 retain Codex's existing model-override restrictions; use a new child with a task
 message to select another provider.
@@ -49,6 +51,10 @@ reasoning is never translated. Provider-specific compacted history cannot always
 cross providers; the router reports that limitation instead of silently dropping
 the conversation.
 
+The sidebar includes chats across provider identities while preserving account
+and workspace filters. Existing chats from other custom providers keep their
+original provider configuration; the launcher does not silently migrate them.
+
 Usage flows through native Codex token events. The local JSONL ledger stores
 counts, request identifiers, provider/model and available thread/turn ancestry.
 It contains no prompt or tool text. Counts are observations from this harness,
@@ -65,9 +71,13 @@ expose the necessary interfaces.
 - Provider endpoints and model capabilities change. Configuration/discovery must
   advertise only supported controls. Hosted search, image generation, audio,
   realtime and provider-specific server tools need separate adapters.
-- The initial router uses HTTP SSE. WebSocket acceleration is disabled in its
-  catalog. Remote compaction is disabled for this mixed runtime; ordinary local
-  Codex compaction remains available.
+- The initial router uses HTTP SSE. WebSocket preference is disabled in its
+  catalog. OpenAI retains native compaction. When the native runtime requests
+  compaction from another provider, the router requests a text summary and keeps
+  it in owner-only local state. The protocol's opaque continuation field holds a
+  local handle, never forged vendor state; the router expands that handle to text
+  before any vendor request. Back up the `harness/` state with the Codex home.
+  Third-party-only configurations use Codex's ordinary local compaction instead.
 - The closed extension owns its visual layout and some history filters. A
   version-checked optional patch addresses the confirmed active-turn edit guard.
   Other frontend-only failures need separate investigation.

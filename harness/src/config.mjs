@@ -5,9 +5,9 @@ import { join } from 'node:path';
 export const defaultConfig = Object.freeze({
   providers: {
     openai: { kind: 'openai', models: [] },
-    deepseek: { kind: 'responses', baseUrl: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY',
+    deepseek: { kind: 'responses', baseUrl: 'https://api.deepseek.com', apiKeyEnv: 'DEEPSEEK_API_KEY', discover: true,
       models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash', contextWindow: 128000, modalities: ['text', 'image'] }] },
-    gemini: { kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', apiKeyEnv: 'GEMINI_API_KEY',
+    gemini: { kind: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', apiKeyEnv: 'GEMINI_API_KEY', discover: true,
       models: [{ id: 'gemini-helium', name: 'Gemini Helium', contextWindow: 128000, modalities: ['text', 'image'] }] },
   },
 });
@@ -53,6 +53,11 @@ export function resolveModel(config, model, nativeModels) {
     if (!config.providers.openai) throw new Error('The OpenAI provider is disabled.');
     return { providerId: 'openai', provider: config.providers.openai, model };
   }
+  const aliases = Object.entries(config.providers).filter(([, provider]) => provider.kind !== 'openai')
+    .flatMap(([providerId, provider]) => provider.models.filter(candidate => candidate.id === model)
+      .map(metadata => ({ providerId, provider, model, metadata })));
+  if (aliases.length === 1) return aliases[0];
+  if (aliases.length > 1) throw new Error(`Ambiguous model ${model}; use a provider/model id.`);
   const slash = model.indexOf('/');
   const providerId = model.slice(0, slash);
   const provider = config.providers[providerId];
