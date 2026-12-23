@@ -3,6 +3,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { request as httpRequest } from 'node:http';
 import { validateConfig, resolveModel } from '../src/config.mjs';
 import { buildCatalog } from '../src/catalog.mjs';
 import { readSse } from '../src/sse.mjs';
@@ -137,6 +138,21 @@ test('unknown models, missing keys and untrusted browser origins never reach ups
   const browser = await fetch(`${f.router.baseUrl}/models`, { headers: { origin: 'https://untrusted.example' } });
   assert.equal(browser.status, 403);
   assert.equal((await fetch(new URL('/v1/models', f.router.baseUrl))).status, 403);
+});
+
+test('WebSocket probes request immediate HTTP fallback while rejecting browser origins and unknown paths', async t => {
+  const f = await fixture(t, async () => { assert.fail('must not contact upstream'); });
+  const probe = (url, headers = {}) => new Promise((resolve, reject) => {
+    const req = httpRequest(url, { headers: { connection: 'Upgrade', upgrade: 'websocket', ...headers } }, res => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(await probe(`${f.router.baseUrl}/responses`), 426);
+  assert.equal(await probe(`${f.router.baseUrl}/responses`, { origin: 'https://untrusted.example' }), 403);
+  assert.equal(await probe(new URL('/responses', f.router.baseUrl)), 403);
 });
 
 test('an interrupted upstream stream produces a failure, never a successful empty answer', async t => {

@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { RpcClient } from '../src/rpc-client.mjs';
 
 const binary = process.env.HARNESS_TEST_CODEX;
@@ -59,8 +61,8 @@ openai_base_url = "http://127.0.0.1:${server.address().port}"
   await writeFile(config, JSON.stringify({ providers: { openai: { kind: 'openai', models: [] }, deepseek: { kind: 'responses', apiKeyEnv: 'DEEPSEEK_API_KEY',
     baseUrl: `http://127.0.0.1:${server.address().port}`, models: [{ id: 'test', contextWindow: 128000 }] } } }));
   const launcher = fileURLToPath(new URL('../bin/codex-harness', import.meta.url));
-  const rpc = await initialize(new RpcClient(launcher, { cwd: home, env: { CODEX_HOME: home,
-    HARNESS_CODEX_BIN: binary, HARNESS_CONFIG: config, DEEPSEEK_API_KEY: 'provider-test-key' } }));
+  const environment = { CODEX_HOME: home, HARNESS_CODEX_BIN: binary, HARNESS_CONFIG: config, DEEPSEEK_API_KEY: 'provider-test-key' };
+  const rpc = await initialize(new RpcClient(launcher, { cwd: home, env: environment }));
   const models = await rpc.request('model/list', { modelProvider: 'openai' });
   assert.ok(models.data.some(model => model.model === 'deepseek/test'));
   const list = await rpc.request('thread/list', { modelProviders: ['harness'] });
@@ -85,5 +87,21 @@ openai_base_url = "http://127.0.0.1:${server.address().port}"
   await stat(catalogPath);
   await rpc.close();
   await assert.rejects(stat(catalogPath), { code: 'ENOENT' });
+  const restarted = await initialize(new RpcClient(launcher, { cwd: home, env: environment }));
+  await restarted.request('thread/resume', { threadId: thread.id });
+  const resumedTurn = await restarted.request('turn/start', { threadId: thread.id,
+    input: [{ type: 'text', text: 'Continue after the launcher restarted', text_elements: [] }] });
+  const resumedCompletion = await restarted.event('turn/completed', params => params.turn.id === resumedTurn.turn.id);
+  assert.equal(resumedCompletion.turn.status, 'completed', JSON.stringify(resumedCompletion.turn.error));
+  await restarted.close();
+  const cli = spawn(launcher, ['exec', '--skip-git-repo-check', '--model', 'deepseek/test', '--json', 'Return a short answer.'],
+    { cwd: home, env: { ...process.env, ...environment }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  let errors = '';
+  cli.stdout.on('data', data => { output += data; });
+  cli.stderr.on('data', data => { errors += data; });
+  const [code] = await once(cli, 'exit');
+  assert.equal(code, 0, errors);
+  assert.match(output, /Launcher works\./);
   assert.equal(await readFile(join(home, 'config.toml'), 'utf8'), originalConfig);
 });

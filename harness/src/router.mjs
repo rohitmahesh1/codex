@@ -92,6 +92,12 @@ export async function startRouter({ config, catalog, nativeModels, state, ledger
       }
     }
   });
+  // Native OpenAI sessions probe WebSockets even with an HTTP-only catalog.
+  // Codex treats 426 as a session-wide HTTP fallback instead of retrying upgrades.
+  server.on('upgrade', (req, socket) => {
+    const allowed = !req.headers.origin && req.url.split('?')[0] === `${prefix}/responses`;
+    socket.end(`HTTP/1.1 ${allowed ? '426 Upgrade Required' : '403 Forbidden'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  });
   server.requestTimeout = 60000;
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return {
