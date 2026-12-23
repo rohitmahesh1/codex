@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+import { spawn, execFileSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { loadConfig } from '../src/config.mjs';
+import { loadNativeModels, buildCatalog } from '../src/catalog.mjs';
+import { discoverModels } from '../src/discovery.mjs';
+import { UsageLedger, summarizeUsage } from '../src/usage.mjs';
+import { launch } from '../src/launch.mjs';
+import { loadEnvironment } from '../src/environment.mjs';
+import { RpcClient } from '../src/rpc-client.mjs';
+
+const args = process.argv.slice(2);
+const binary = process.env.HARNESS_CODEX_BIN ?? 'codex';
+const codexHome = resolve(process.env.CODEX_HOME ?? join(homedir(), '.codex'));
+
+try {
+  if (['--version', '-V', 'login', 'logout'].includes(args[0])) {
+    const child = spawn(binary, args, { stdio: 'inherit' });
+    child.once('error', error => { console.error(error.message); process.exitCode = 1; });
+    child.once('exit', code => { process.exitCode = code ?? 1; });
+  } else if (args[0] === 'usage') {
+    const entries = await new UsageLedger(join(codexHome, 'harness', 'usage.jsonl')).read();
+    const summary = summarizeUsage(entries);
+    if (args.includes('--json')) console.log(JSON.stringify({ scope: 'local harness observations', models: summary }, null, 2));
+    else {
+      console.log('Local harness token usage (not account billing)');
+      if (!summary.length) console.log('No recorded requests yet.');
+      for (const row of summary) console.log(`${row.model}: ${row.inputTokens} input, ${row.outputTokens} output; ${row.requests} requests, ${row.unknownUsageRequests} with unknown usage`);
+    }
+  } else if (args[0] === 'chats') {
+    const rpc = new RpcClient(process.execPath, { args: [process.argv[1]], env: { CODEX_HOME: codexHome } });
+    try {
+      await rpc.request('initialize', { clientInfo: { name: 'harness_chats', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+      rpc.notify('initialized');
+      let cursor;
+      const chats = [];
+      do {
+        const page = await rpc.request('thread/list', { modelProviders: [], currentAccountOnly: true, cursor, limit: 100 });
+        chats.push(...page.data);
+        cursor = page.nextCursor;
+      } while (cursor);
+      if (args.includes('--json')) console.log(JSON.stringify(chats, null, 2));
+      else for (const chat of chats) console.log(`${chat.id}\t${chat.name ?? chat.preview ?? ''}`);
+    } finally { await rpc.close(); }
+  } else {
+    const env = await loadEnvironment();
+    const config = args[0] === 'doctor' ? await loadConfig(env) : await discoverModels(await loadConfig(env), { env });
+    const nativeModels = await loadNativeModels(codexHome);
+    const catalog = buildCatalog(config, nativeModels);
+    if (args[0] === 'models') {
+      for (const model of catalog.models.filter(model => model.visibility === 'list')) console.log(`${model.slug}\t${model.display_name}`);
+    } else if (args[0] === 'doctor') {
+      const temporary = await mkdtemp(join(tmpdir(), 'harness-version-'));
+      try { console.log(`Backend: ${execFileSync(binary, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, CODEX_HOME: temporary } }).trim()}`); }
+      finally { await rm(temporary, { recursive: true, force: true }); }
+      console.log(`Codex home: ${codexHome}`);
+      for (const [id, provider] of Object.entries(config.providers)) console.log(`${id}: ${provider.kind === 'openai' ? 'uses native codex login/API authentication' : env[provider.apiKeyEnv] ? 'API key available' : `missing ${provider.apiKeyEnv}`}`);
+      console.log(`Catalog: ${catalog.models.length} entries`);
+    } else process.exitCode = await launch({ binary, args, config, catalog, nativeModels, codexHome, env });
+  }
+} catch (error) {
+  console.error(`Harness: ${error.message}`);
+  process.exitCode = 1;
+}

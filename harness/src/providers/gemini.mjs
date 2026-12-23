@@ -149,7 +149,7 @@ export async function streamGemini({ request, route, state, response, signal, fe
   let finish;
   let textSignature;
   const emit = event => writeSse(response, { ...event, sequence_number: sequence++ });
-  emit({ type: 'response.created', response: { id, status: 'in_progress', output: [] } });
+  await emit({ type: 'response.created', response: { id, status: 'in_progress', output: [] } });
   for await (const data of readSse(upstream.body)) {
     const chunk = JSON.parse(data);
     if (chunk.error) throw new Error('Gemini returned a streaming error.');
@@ -165,11 +165,11 @@ export async function streamGemini({ request, route, state, response, signal, fe
         if (!message) {
           message = { id: `msg_${randomUUID()}`, type: 'message', role: 'assistant', status: 'in_progress', content: [{ type: 'output_text', text: '' }] };
           output.push(message);
-          emit({ type: 'response.output_item.added', output_index: output.length - 1, item: structuredClone(message) });
-          emit({ type: 'response.content_part.added', item_id: message.id, output_index: output.length - 1, content_index: 0, part: { type: 'output_text', text: '' } });
+          await emit({ type: 'response.output_item.added', output_index: output.length - 1, item: structuredClone(message) });
+          await emit({ type: 'response.content_part.added', item_id: message.id, output_index: output.length - 1, content_index: 0, part: { type: 'output_text', text: '' } });
         }
         message.content[0].text += part.text;
-        emit({ type: 'response.output_text.delta', item_id: message.id, output_index: output.indexOf(message), content_index: 0, delta: part.text });
+        await emit({ type: 'response.output_text.delta', item_id: message.id, output_index: output.indexOf(message), content_index: 0, delta: part.text });
       }
       if (part.functionCall) {
         const tool = table.get(part.functionCall.name);
@@ -184,8 +184,8 @@ export async function streamGemini({ request, route, state, response, signal, fe
         await state.set(callKey(callId), { provider: route.providerId, model: route.model,
           apiName: part.functionCall.name, apiId: part.functionCall.id, signature: part.thoughtSignature });
         output.push(item);
-        emit({ type: 'response.output_item.added', output_index: output.length - 1, item: { ...item, status: 'in_progress' } });
-        emit({ type: 'response.output_item.done', output_index: output.length - 1, item });
+        await emit({ type: 'response.output_item.added', output_index: output.length - 1, item: { ...item, status: 'in_progress' } });
+        await emit({ type: 'response.output_item.done', output_index: output.length - 1, item });
       }
       if (part.inlineData || part.executableCode || part.codeExecutionResult) throw new Error('Gemini returned an unsupported output modality.');
     }
@@ -195,12 +195,12 @@ export async function streamGemini({ request, route, state, response, signal, fe
   if (message) {
     if (textSignature) await state.set(`gemini-message:${message.id}`, { provider: route.providerId, model: route.model, signature: textSignature });
     message.status = 'completed';
-    emit({ type: 'response.output_text.done', item_id: message.id, output_index: output.indexOf(message), content_index: 0, text: message.content[0].text });
-    emit({ type: 'response.output_item.done', output_index: output.indexOf(message), item: message });
+    await emit({ type: 'response.output_text.done', item_id: message.id, output_index: output.indexOf(message), content_index: 0, text: message.content[0].text });
+    await emit({ type: 'response.output_item.done', output_index: output.indexOf(message), item: message });
   }
   const result = { id, model: request.model, output, status: finish === 'STOP' ? 'completed' : 'incomplete',
     ...(usage ? { usage } : {}), ...(finish === 'MAX_TOKENS' ? { incomplete_details: { reason: 'max_output_tokens' } } : {}) };
-  emit({ type: `response.${result.status}`, response: result });
+  await emit({ type: `response.${result.status}`, response: result });
   response.end();
   return { responseId: id, usage, status: result.status };
 }

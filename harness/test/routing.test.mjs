@@ -133,7 +133,7 @@ test('provider-private continuation is excluded on provider/model switches', asy
 test('unknown models, missing keys and untrusted browser origins never reach upstream', async t => {
   const f = await fixture(t, async () => { assert.fail('must not contact upstream'); }, {});
   assert.equal((await f.send({ model: 'unknown' })).status, 400);
-  assert.equal((await f.send({ model: 'deepseek/test' })).status, 401);
+  assert.equal((await f.send({ model: 'deepseek/test' })).status, 400);
   const browser = await fetch(`${f.router.baseUrl}/models`, { headers: { origin: 'https://untrusted.example' } });
   assert.equal(browser.status, 403);
   assert.equal((await fetch(new URL('/v1/models', f.router.baseUrl))).status, 403);
@@ -184,4 +184,46 @@ test('disconnecting cancels an outstanding provider request', async t => {
   assert.equal(await upstreamCancelled, undefined);
   clearTimeout(timer);
   await request;
+});
+
+test('native Responses streams may omit Content-Type but must still end with a valid terminal event', async t => {
+  const f = await fixture(t, async () => new Response(new TextEncoder().encode(
+    'data: {"type":"response.completed","response":{"id":"native","output":[]}}\n\n')));
+  const result = await events(await f.send({ model: 'native-test', input: 'Hello' }));
+  assert.equal(result.at(-1).type, 'response.completed');
+});
+
+test('third-party authentication errors cannot trigger native OpenAI credential recovery', async t => {
+  const f = await fixture(t, async () => new Response('private vendor error body', { status: 401 }));
+  const response = await f.send({ model: 'deepseek/test', input: 'Hello' });
+  assert.equal(response.status, 400);
+  const body = await response.json();
+  assert.match(body.error.message, /deepseek returned HTTP 401/);
+  assert.doesNotMatch(JSON.stringify(body), /private vendor/);
+});
+
+test('third-party compaction stores a local summary and expands it before changing providers', async t => {
+  let calls = 0;
+  const f = await fixture(t, async (_url, options) => {
+    const body = JSON.parse(options.body);
+    if (calls++ === 0) {
+      assert.ok(body.input.every(item => item.type !== 'compaction_trigger'));
+      assert.deepEqual(body.tools, []);
+      assert.equal(body.tool_choice, 'none');
+      return sseResponse([{ type: 'response.completed', response: { id: 'summary', output: [
+        { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The tests pass; finish the requested change.' }] },
+      ], usage: { input_tokens: 50, output_tokens: 8, total_tokens: 58 } } }]);
+    }
+    assert.ok(JSON.stringify(body.contents).includes('The tests pass; finish the requested change.'));
+    assert.ok(!JSON.stringify(body).includes('harness-summary-v1:'));
+    return sseResponse([{ candidates: [{ content: { parts: [{ text: 'Continued.' }] }, finishReason: 'STOP' }] }]);
+  });
+  const compacted = await events(await f.send({ model: 'deepseek/test', input: [
+    { role: 'user', content: 'Keep working on the code.' }, { type: 'compaction_trigger' },
+  ] }));
+  const item = compacted.at(-1).response.output[0];
+  assert.equal(item.type, 'compaction');
+  assert.match(item.encrypted_content, /^harness-summary-v1:/);
+  const continued = await events(await f.send({ model: 'gemini/test', input: [item, { role: 'user', content: 'Continue.' }] }));
+  assert.equal(continued.at(-1).response.output[0].content[0].text, 'Continued.');
 });

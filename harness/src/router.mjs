@@ -6,6 +6,7 @@ import { streamResponses } from './providers/responses.mjs';
 import { streamGemini } from './providers/gemini.mjs';
 import { normalizeUsage, usageAttribution } from './usage.mjs';
 import { writeSse } from './sse.mjs';
+import { expandLocalSummaries, compactPortable } from './compaction.mjs';
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 async function readJson(req) {
@@ -57,12 +58,15 @@ export async function startRouter({ config, catalog, nativeModels, state, ledger
       if (!request || typeof request.model !== 'string') throw Object.assign(new Error('A model id is required.'), { status: 400 });
       if (request.stream === false) throw Object.assign(new Error('The harness inference endpoint requires stream: true.'), { status: 400 });
       route = resolveModel(config, request.model, nativeIds);
+      request.input = await expandLocalSummaries(request.input, state);
       if (route.provider.kind !== 'openai') {
         route.apiKey = env[route.provider.apiKeyEnv];
         if (!route.apiKey) throw Object.assign(new Error(`Set ${route.provider.apiKeyEnv} to use ${route.providerId}.`), { status: 401 });
       }
       const options = { request, route, incomingHeaders: req.headers, response: res, state, signal: abort.signal, fetchImpl };
-      result = await (route.provider.kind === 'gemini' ? streamGemini(options) : streamResponses(options));
+      const adapter = route.provider.kind === 'gemini' ? streamGemini : streamResponses;
+      result = route.provider.kind !== 'openai' && request.input?.some?.(item => item.type === 'compaction_trigger')
+        ? await compactPortable(options, adapter) : await adapter(options);
     } catch (error) {
       if (!res.destroyed && !res.writableEnded) {
         // Provider error bodies can contain prompt text or credentials. Only our
@@ -70,9 +74,11 @@ export async function startRouter({ config, catalog, nativeModels, state, ledger
         const message = error instanceof TypeError || error instanceof SyntaxError || error.name === 'AbortError'
           ? 'Provider connection failed or was cancelled.' : error.message;
         if (res.headersSent) {
-          writeSse(res, { type: 'response.failed', response: { id: `resp_${requestId}`, status: 'failed', error: { code: 'harness_provider_error', message } } });
+          await writeSse(res, { type: 'response.failed', response: { id: `resp_${requestId}`, status: 'failed', error: { code: 'harness_provider_error', message } } }).catch(() => {});
           res.end();
-        } else res.writeHead(error.status >= 400 && error.status < 600 ? error.status : 400,
+        } else res.writeHead(route?.provider.kind !== 'openai' && [401, 403].includes(error.status)
+          ? 400 // Do not make native Codex refresh OpenAI credentials for another vendor.
+          : error.status >= 400 && error.status < 600 ? error.status : 400,
           { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message } }));
       }
     } finally {
