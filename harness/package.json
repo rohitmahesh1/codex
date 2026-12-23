@@ -1,0 +1,11 @@
+{
+  "name": "@rohitmahesh1/codex-harness",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:compat": "node --test compat/*.test.mjs"
+  }
+}
